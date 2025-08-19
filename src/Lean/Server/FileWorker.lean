@@ -313,27 +313,17 @@ This option can only be set on the command line, not in the lakefile or via `set
             if let some cacheRef := node.element.diagnostics.interactiveDiagsRef? then
               cacheRef.set <| some <| .mk { diags : MemorizedInteractiveDiagnostics }
 
-            -- Emit custom inlineWidget notifications for special log messages.
-            -- Any info message starting with "inlineWidget " will be parsed and forwarded
-            -- to the client as a custom LSP notification with method "lean/inlineWidget".
+            -- Emit custom inline widget notifications for structured, tagged messages.
             for m in msgs do
-              try
-                let s ← m.data.toString
-                if s.startsWith "inlineWidget " then
-                  let rest := s.drop ("inlineWidget ".length)
-                  let parts := rest.split (· = ' ')
-                  /- defaults -/
-                  let mut line : Nat := 0
-                  let mut cmd : String := ""
-                  for p in parts do
-                    if p.startsWith "line=" then
-                      if let some n := (p.drop 5).toNat? then
-                        line := n
-                    else if p.startsWith "command=" then
-                      cmd := p.drop 8
-                  let param := Json.mkObj [("line", toJson line), ("command", toJson cmd)]
-                  ctx.chanOut.sync.send ({ method := "lean/inlineWidget", param } : JsonRpc.Notification Json)
-              catch _ => pure ()
+              match m.data.kind with
+              | `InlineWidget =>
+                -- Extract the core message text as command and send as custom notification.
+                -- We use the start line of the message as the line hint.
+                let cmdStr := (← m.data.toString)
+                let line := (doc.meta.text.leanPosToLspPos m.pos).line
+                let param := Json.mkObj [("line", toJson line), ("command", toJson cmdStr)]
+                ctx.chanOut.sync.send ({ method := "lean/inlineWidget", param } : JsonRpc.Notification Json)
+              | _ => pure ()
             pure diags
         doc.diagnosticsRef.modify (· ++ diags)
         if (← get).hasBlocked then
