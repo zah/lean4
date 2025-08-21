@@ -317,11 +317,18 @@ This option can only be set on the command line, not in the lakefile or via `set
             for m in msgs do
               match m.data.kind with
               | `InlineWidget =>
-                -- Extract the core message text as command and send as custom notification.
-                -- We use the start line of the message as the line hint.
-                let cmdStr := (← m.data.toString)
+                -- Try to parse JSON payload; if parsing fails, fall back to text content as command only.
                 let line := (doc.meta.text.leanPosToLspPos m.pos).line
-                let param := Json.mkObj [("line", toJson line), ("command", toJson cmdStr)]
+                let payloadStr := (← m.data.toString)
+                let param :=
+                  match Json.parse payloadStr with
+                  | Except.ok j =>
+                    let obj := j
+                    let cmd := obj.getObjValD "command" Json.null
+                    let vs  := obj.getObjValD "viewstate" Json.null
+                    Json.mkObj [("line", toJson line), ("command", cmd), ("viewstate", vs)]
+                  | Except.error _ =>
+                    Json.mkObj [("line", toJson line), ("command", toJson payloadStr)]
                 ctx.chanOut.sync.send ({ method := "lean/inlineWidget", param } : JsonRpc.Notification Json)
               | _ => pure ()
             pure diags
